@@ -1,0 +1,26 @@
+第一步：安装必要的开发工具
+1. 安装 Git
+下载：https://git-scm.com/download/win
+安装时选择"Add Git to PATH"
+安装完成后重启命令行
+2. 安装 Node.js
+下载：https://nodejs.org/ （推荐LTS版本 ）
+安装时勾选"Add to PATH"
+安装完成后重启命令行
+3. 安装 pnpm（包管理工具）
+打开PowerShell或命令行，运行：
+npm install -g pnpm
+打开PowerShell或命令行，依次执行：
+# 克隆仓库
+git clone https://github.com/susude1314/bt-literature-platform.git
+
+# 进入项目目录
+cd bt-literature-platform
+
+# 安装依赖
+pnpm install
+
+# 启动开发服务器
+pnpm dev
+启动成功后 ，您会看到类似的输出：
+➜ Local:   http://localhost:3000/
