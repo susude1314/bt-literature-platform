@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo } from 'react';
+'use client';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
@@ -38,7 +39,10 @@ import {
   BookOpen,
   TrendingUp,
   Zap,
+  ChevronRight,
+  CheckCircle2,
 } from 'lucide-react';
+import { useEffect, useState, useMemo } from 'react';
 
 interface Literature {
   id: string;
@@ -47,15 +51,28 @@ interface Literature {
   title: string;
   authors: string;
   year: number;
-  venue: string;
+  publication: string;
   doi: string;
-  url: string;
   citations: string;
   citationSource: string;
   contribution: string;
   readingRecommendation: string;
-  relatedIds: string[];
-  tags: string[];
+  relatedPapers: string[];
+  readingPathLevel: string[];
+  keywords: string[];
+}
+
+interface ReadingPath {
+  name: string;
+  description: string;
+  estimatedHours: number;
+  stages: Array<{
+    stage: number;
+    title: string;
+    description: string;
+    papers: string[];
+    keyPoints: string[];
+  }>;
 }
 
 interface LiteratureData {
@@ -66,9 +83,12 @@ interface LiteratureData {
     lastUpdated: string;
     categories: string[];
     topicClusters: string[];
+    readingPaths: Record<string, ReadingPath>;
   };
   literature: Literature[];
 }
+
+const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
 export default function Home() {
   const [data, setData] = useState<LiteratureData | null>(null);
@@ -77,25 +97,35 @@ export default function Home() {
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [selectedLiterature, setSelectedLiterature] = useState<Literature | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [selectedReadingPath, setSelectedReadingPath] = useState<string | null>(null);
+  const [currentStage, setCurrentStage] = useState<number>(0);
 
-  // Load data
+  // Load data from complete literature database
   useEffect(() => {
-    fetch('/literature_data.json')
+    fetch('/literature_data_complete.json')
       .then((res) => res.json())
       .then((json) => setData(json))
-      .catch((err) => console.error('Failed to load literature data:', err));
+      .catch((err) => {
+        console.error('Failed to load literature data:', err);
+        // Fallback to original data
+        fetch('/literature_data.json')
+          .then((res) => res.json())
+          .then((json) => setData(json))
+          .catch((err2) => console.error('Failed to load fallback data:', err2));
+      });
   }, []);
 
   // Filter literature
   const filteredLiterature = useMemo(() => {
     if (!data) return [];
 
-    return data.literature.filter((lit) => {
+    let filtered = data.literature.filter((lit) => {
       const matchesSearch =
         searchQuery === '' ||
         lit.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         lit.authors.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        lit.contribution.toLowerCase().includes(searchQuery.toLowerCase());
+        lit.contribution.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        lit.keywords?.some(k => k.toLowerCase().includes(searchQuery.toLowerCase()));
 
       const matchesCategory =
         selectedCategory === null || lit.category === selectedCategory;
@@ -105,7 +135,18 @@ export default function Home() {
 
       return matchesSearch && matchesCategory && matchesTopic;
     });
-  }, [data, searchQuery, selectedCategory, selectedTopic]);
+
+    // Filter by reading path if selected
+    if (selectedReadingPath && data.metadata.readingPaths[selectedReadingPath]) {
+      const pathData = data.metadata.readingPaths[selectedReadingPath];
+      if (pathData.stages[currentStage]) {
+        const stageIds = pathData.stages[currentStage].papers;
+        filtered = filtered.filter((lit) => stageIds.includes(lit.id));
+      }
+    }
+
+    return filtered;
+  }, [data, searchQuery, selectedCategory, selectedTopic, selectedReadingPath, currentStage]);
 
   // Calculate statistics
   const stats = useMemo(() => {
@@ -151,21 +192,9 @@ export default function Home() {
   }, [data]);
 
   const handleExportCSV = () => {
-    if (filteredLiterature.length === 0) return;
+    if (!filteredLiterature) return;
 
-    const headers = [
-      'ID',
-      '类别',
-      '主题簇',
-      '题目',
-      '作者',
-      '年份',
-      '出版信息',
-      'DOI/URL',
-      '引用量',
-      '核心贡献',
-    ];
-
+    const headers = ['ID', '类别', '主题', '题目', '作者', '年份', 'DOI', '引用量', '核心贡献'];
     const rows = filteredLiterature.map((lit) => [
       lit.id,
       lit.category,
@@ -173,41 +202,26 @@ export default function Home() {
       lit.title,
       lit.authors,
       lit.year,
-      lit.venue,
-      lit.url,
+      lit.doi,
       lit.citations,
       lit.contribution,
     ]);
 
-    const csv = [
-      headers.join(','),
-      ...rows.map((row) =>
-        row.map((cell) => `"${cell.toString().replace(/"/g, '""')}"`).join(',')
-      ),
-    ].join('\n');
-
+    const csv = [headers, ...rows].map((row) => row.map((cell) => `"${cell}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `BT_Literature_${new Date().toISOString().split('T')[0]}.csv`;
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `bt_literature_${new Date().toISOString().split('T')[0]}.csv`);
     link.click();
   };
 
-  const COLORS = [
-    '#3b82f6',
-    '#10b981',
-    '#f59e0b',
-    '#ef4444',
-    '#8b5cf6',
-    '#ec4899',
-  ];
-
   if (!data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100">
+      <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
-          <p className="text-gray-600">加载文献库中...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-slate-600">加载文献库中...</p>
         </div>
       </div>
     );
@@ -216,39 +230,38 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
       {/* Header */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm">
+      <div className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
         <div className="container py-6">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between">
             <div>
               <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
                 <BookOpen className="w-8 h-8 text-blue-600" />
-                {data.metadata.title}
+                行为树（BT）核心文献库
               </h1>
-              <p className="text-sm text-slate-600 mt-1">{data.metadata.subtitle}</p>
+              <p className="text-slate-600 mt-1">{data.metadata.subtitle}</p>
             </div>
-            <div className="text-right">
-              <p className="text-2xl font-bold text-blue-600">{data.metadata.totalCount}</p>
-              <p className="text-xs text-slate-500">核心文献</p>
-            </div>
+            <Badge className="bg-blue-600 text-white text-lg px-4 py-2">
+              {data.metadata.totalCount} 核心文献
+            </Badge>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* Main Content */}
-      <main className="container py-8">
-        <Tabs defaultValue="browse" className="w-full">
-          <TabsList className="grid w-full grid-cols-3 mb-8">
+      <div className="container py-8">
+        <Tabs defaultValue="browse" className="space-y-6">
+          <TabsList className="grid w-full grid-cols-3 bg-white border border-slate-200 p-1">
             <TabsTrigger value="browse" className="flex items-center gap-2">
               <Search className="w-4 h-4" />
               浏览与搜索
             </TabsTrigger>
-            <TabsTrigger value="statistics" className="flex items-center gap-2">
+            <TabsTrigger value="paths" className="flex items-center gap-2">
               <TrendingUp className="w-4 h-4" />
-              统计分析
+              推荐路径
             </TabsTrigger>
-            <TabsTrigger value="about" className="flex items-center gap-2">
+            <TabsTrigger value="statistics" className="flex items-center gap-2">
               <Zap className="w-4 h-4" />
-              关于
+              统计分析
             </TabsTrigger>
           </TabsList>
 
@@ -267,7 +280,7 @@ export default function Home() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <Select value={selectedCategory || 'all'} onValueChange={(val) => setSelectedCategory(val === 'all' ? null : val)}>
                     <SelectTrigger>
                       <SelectValue placeholder="按类别筛选" />
@@ -295,6 +308,19 @@ export default function Home() {
                       ))}
                     </SelectContent>
                   </Select>
+
+                  {selectedReadingPath && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setSelectedReadingPath(null);
+                        setCurrentStage(0);
+                      }}
+                      className="text-red-600 hover:text-red-700"
+                    >
+                      清除阅读路径
+                    </Button>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between text-sm text-slate-600">
@@ -329,45 +355,22 @@ export default function Home() {
                     }}
                   >
                     <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
+                      <div className="flex-1">
                         <div className="flex items-center gap-2 mb-2">
-                          <Badge variant="secondary" className="text-xs">
-                            {lit.id}
-                          </Badge>
-                          <Badge variant="outline" className="text-xs">
-                            {lit.category}
-                          </Badge>
-                          <Badge variant="outline" className="text-xs">
-                            {lit.topicCluster}
-                          </Badge>
+                          <Badge variant="secondary">{lit.id}</Badge>
+                          <Badge variant="outline">{lit.category}</Badge>
+                          <Badge variant="outline">{lit.topicCluster}</Badge>
                         </div>
-                        <h3 className="text-lg font-semibold text-slate-900 mb-2 line-clamp-2">
-                          {lit.title}
-                        </h3>
-                        <p className="text-sm text-slate-600 mb-2">
-                          {lit.authors} ({lit.year})
-                        </p>
-                        <p className="text-sm text-slate-700 line-clamp-2">
-                          {lit.contribution}
-                        </p>
+                        <h3 className="text-lg font-semibold text-slate-900 mb-2">{lit.title}</h3>
+                        <p className="text-sm text-slate-600 mb-3">{lit.authors} ({lit.year})</p>
+                        <p className="text-sm text-slate-700 line-clamp-2">{lit.contribution}</p>
                       </div>
-                      <div className="flex-shrink-0 text-right">
-                        <p className="text-sm font-semibold text-blue-600 mb-2">
-                          {lit.citations}
-                        </p>
-                        <p className="text-xs text-slate-500 mb-3">{lit.citationSource}</p>
-                        {lit.url && (
-                          <a
-                            href={lit.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 transition-colors"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            查看
-                          </a>
-                        )}
+                      <div className="text-right flex-shrink-0">
+                        <div className="text-2xl font-bold text-blue-600">{lit.citations}</div>
+                        <div className="text-xs text-slate-500">{lit.citationSource}</div>
+                        <Button variant="ghost" size="sm" className="mt-2 gap-1">
+                          查看 <ExternalLink className="w-3 h-3" />
+                        </Button>
                       </div>
                     </div>
                   </Card>
@@ -376,16 +379,192 @@ export default function Home() {
             </div>
           </TabsContent>
 
+          {/* Reading Paths Tab */}
+          <TabsContent value="paths" className="space-y-6">
+            {!selectedReadingPath ? (
+              <div className="space-y-6">
+                <Card className="p-8 border-0 shadow-md bg-gradient-to-r from-blue-50 to-indigo-50">
+                  <div className="text-center space-y-4">
+                    <h3 className="text-2xl font-bold text-slate-800">选择您的阅读路径</h3>
+                    <p className="text-slate-600">根据您的研究水平，我们为您推荐个性化的学习路线</p>
+                  </div>
+                </Card>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {Object.entries(data.metadata.readingPaths).map(([key, path]) => (
+                    <Card key={key} className="p-6 border-0 shadow-md hover:shadow-lg transition-all bg-white">
+                      <div className="space-y-4">
+                        <div>
+                          <h3 className="text-xl font-bold text-slate-900">{path.name}</h3>
+                          <p className="text-sm text-slate-600 mt-2">{path.description}</p>
+                        </div>
+                        <div className="space-y-2 text-sm">
+                          <div className="flex items-center gap-2 text-slate-700">
+                            <Zap className="w-4 h-4 text-yellow-500" />
+                            <span>{path.estimatedHours}小时学习</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-slate-700">
+                            <CheckCircle2 className="w-4 h-4 text-green-500" />
+                            <span>{path.stages.length}个学习阶段</span>
+                          </div>
+                        </div>
+                        <Button
+                          onClick={() => {
+                            setSelectedReadingPath(key);
+                            setCurrentStage(0);
+                          }}
+                          className="w-full gap-2"
+                        >
+                          开始学习 <ChevronRight className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {/* Path Header */}
+                <Card className="p-6 border-0 shadow-md bg-white">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-2xl font-bold text-slate-900">
+                        {data.metadata.readingPaths[selectedReadingPath].name}
+                      </h3>
+                      <p className="text-slate-600 mt-2">
+                        {data.metadata.readingPaths[selectedReadingPath].description}
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setSelectedReadingPath(null);
+                        setCurrentStage(0);
+                      }}
+                    >
+                      更换路径
+                    </Button>
+                  </div>
+                </Card>
+
+                {/* Stage Navigation */}
+                <Card className="p-6 border-0 shadow-md bg-white">
+                  <div className="space-y-4">
+                    <h4 className="font-semibold text-slate-900">学习阶段</h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {data.metadata.readingPaths[selectedReadingPath].stages.map((stage, idx) => (
+                        <Button
+                          key={idx}
+                          onClick={() => setCurrentStage(idx)}
+                          variant={currentStage === idx ? 'default' : 'outline'}
+                          className="justify-start text-left h-auto py-3 px-4"
+                        >
+                          <div className="flex items-start gap-3 w-full">
+                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">
+                              {idx + 1}
+                            </div>
+                            <div className="flex-1">
+                              <div className="font-medium">{stage.title}</div>
+                              <div className="text-xs opacity-75">{stage.papers.length}篇文献</div>
+                            </div>
+                          </div>
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </Card>
+
+                {/* Current Stage Info */}
+                <Card className="p-6 border-0 shadow-md bg-gradient-to-r from-blue-50 to-indigo-50 border-l-4 border-blue-600">
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-lg font-bold text-slate-900">
+                        {data.metadata.readingPaths[selectedReadingPath].stages[currentStage].title}
+                      </h4>
+                      <p className="text-slate-700 mt-2">
+                        {data.metadata.readingPaths[selectedReadingPath].stages[currentStage].description}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-slate-800 mb-2">关键学习点：</p>
+                      <ul className="space-y-2">
+                        {data.metadata.readingPaths[selectedReadingPath].stages[currentStage].keyPoints.map((point, idx) => (
+                          <li key={idx} className="flex gap-2 text-sm text-slate-700">
+                            <span className="text-blue-600 font-bold">•</span>
+                            <span>{point}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </Card>
+
+                {/* Recommended Papers for This Stage */}
+                <div className="space-y-4">
+                  <h4 className="text-lg font-bold text-slate-900">本阶段推荐文献</h4>
+                  {filteredLiterature.length === 0 ? (
+                    <Card className="p-8 text-center border-0 shadow-md bg-white">
+                      <p className="text-slate-500">暂无推荐文献</p>
+                    </Card>
+                  ) : (
+                    filteredLiterature.map((lit) => (
+                      <Card
+                        key={lit.id}
+                        className="p-4 border-0 shadow-sm hover:shadow-md transition-all cursor-pointer bg-white hover:bg-slate-50"
+                        onClick={() => {
+                          setSelectedLiterature(lit);
+                          setIsDialogOpen(true);
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                              <Badge variant="secondary">{lit.id}</Badge>
+                              <Badge variant="outline">{lit.topicCluster}</Badge>
+                            </div>
+                            <h5 className="font-semibold text-slate-900">{lit.title}</h5>
+                            <p className="text-sm text-slate-600 mt-1">{lit.authors} ({lit.year})</p>
+                          </div>
+                          <Button variant="ghost" size="sm" className="gap-1">
+                            查看 <ExternalLink className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      </Card>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </TabsContent>
+
           {/* Statistics Tab */}
           <TabsContent value="statistics" className="space-y-6">
             {stats && (
               <>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  {/* Category Distribution */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <Card className="p-6 border-0 shadow-md bg-white">
-                    <h3 className="text-lg font-semibold text-slate-900 mb-4">
-                      按类别分布
-                    </h3>
+                    <div className="text-center">
+                      <div className="text-4xl font-bold text-blue-600">{data.metadata.totalCount}</div>
+                      <p className="text-slate-600 mt-2">核心文献总数</p>
+                    </div>
+                  </Card>
+                  <Card className="p-6 border-0 shadow-md bg-white">
+                    <div className="text-center">
+                      <div className="text-4xl font-bold text-green-600">{data.metadata.categories.length}</div>
+                      <p className="text-slate-600 mt-2">文献类别</p>
+                    </div>
+                  </Card>
+                  <Card className="p-6 border-0 shadow-md bg-white">
+                    <div className="text-center">
+                      <div className="text-4xl font-bold text-purple-600">{data.metadata.topicClusters.length}</div>
+                      <p className="text-slate-600 mt-2">研究主题</p>
+                    </div>
+                  </Card>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <Card className="p-6 border-0 shadow-md bg-white">
+                    <h3 className="text-lg font-semibold text-slate-900 mb-4">按类别分布</h3>
                     <ResponsiveContainer width="100%" height={300}>
                       <PieChart>
                         <Pie
@@ -398,7 +577,7 @@ export default function Home() {
                           fill="#8884d8"
                           dataKey="value"
                         >
-                          {stats.categoryCount.map((_, index) => (
+                          {stats.categoryCount.map((entry, index) => (
                             <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                           ))}
                         </Pie>
@@ -407,15 +586,12 @@ export default function Home() {
                     </ResponsiveContainer>
                   </Card>
 
-                  {/* Topic Distribution */}
-                  <Card className="p-6 border-0 shadow-md bg-white md:col-span-2">
-                    <h3 className="text-lg font-semibold text-slate-900 mb-4">
-                      按主题簇分布
-                    </h3>
+                  <Card className="p-6 border-0 shadow-md bg-white">
+                    <h3 className="text-lg font-semibold text-slate-900 mb-4">按主题分布</h3>
                     <ResponsiveContainer width="100%" height={300}>
                       <BarChart data={stats.topicCount}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} />
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={100} />
                         <YAxis />
                         <Tooltip />
                         <Bar dataKey="value" fill="#3b82f6" />
@@ -424,47 +600,24 @@ export default function Home() {
                   </Card>
                 </div>
 
-                {/* Year Distribution */}
                 <Card className="p-6 border-0 shadow-md bg-white">
-                  <h3 className="text-lg font-semibold text-slate-900 mb-4">
-                    年份分布趋势
-                  </h3>
+                  <h3 className="text-lg font-semibold text-slate-900 mb-4">年份分布趋势</h3>
                   <ResponsiveContainer width="100%" height={300}>
                     <BarChart data={stats.yearCount}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <CartesianGrid strokeDasharray="3 3" />
                       <XAxis dataKey="year" />
                       <YAxis />
                       <Tooltip />
-                      <Bar dataKey="value" fill="#10b981" />
+                      <Legend />
+                      <Bar dataKey="value" fill="#10b981" name="文献数量" />
                     </BarChart>
                   </ResponsiveContainer>
                 </Card>
               </>
             )}
           </TabsContent>
-
-          {/* About Tab */}
-          <TabsContent value="about">
-            <Card className="p-8 border-0 shadow-md bg-white space-y-4">
-              <h2 className="text-2xl font-bold text-slate-900">关于本平台</h2>
-              <p className="text-slate-700">
-                本平台是一个专为"基于行为树的水轮机内膛智能巡检机器人行为逻辑设计与验证"研究而构建的交互式文献库。
-              </p>
-              <p className="text-slate-700">
-                收录了行为树（Behavior Tree, BT）领域的100篇核心文献，涵盖理论基础、工程应用、形式化验证、学习结合等多个维度。
-              </p>
-              <p className="text-slate-700">
-                平台支持多维搜索、筛选、统计分析及导出功能，帮助研究者快速定位相关文献。
-              </p>
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mt-4">
-                <p className="text-sm text-blue-900">
-                  <strong>最后更新：</strong> {data.metadata.lastUpdated}
-                </p>
-              </div>
-            </Card>
-          </TabsContent>
         </Tabs>
-      </main>
+      </div>
 
       {/* Detail Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -473,44 +626,54 @@ export default function Home() {
             <>
               <DialogHeader>
                 <DialogTitle className="text-xl">{selectedLiterature.title}</DialogTitle>
-                <DialogDescription>
+                <DialogDescription className="text-base">
                   {selectedLiterature.authors} ({selectedLiterature.year})
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">出版信息</h4>
-                  <p className="text-sm text-slate-700">{selectedLiterature.venue}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Badge>{selectedLiterature.category}</Badge>
+                  <Badge variant="outline">{selectedLiterature.topicCluster}</Badge>
+                  {selectedLiterature.keywords?.map((kw) => (
+                    <Badge key={kw} variant="secondary">
+                      {kw}
+                    </Badge>
+                  ))}
                 </div>
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">核心贡献</h4>
-                  <p className="text-sm text-slate-700">{selectedLiterature.contribution}</p>
-                </div>
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">推荐精读位置</h4>
-                  <p className="text-sm text-slate-700">{selectedLiterature.readingRecommendation}</p>
-                </div>
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">标签</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedLiterature.tags.map((tag) => (
-                      <Badge key={tag} variant="secondary" className="text-xs">
-                        {tag}
-                      </Badge>
-                    ))}
+
+                <div className="space-y-2 text-sm">
+                  <div>
+                    <p className="font-semibold text-slate-900">出版信息</p>
+                    <p className="text-slate-600">{selectedLiterature.publication}</p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-900">引用量</p>
+                    <p className="text-slate-600">
+                      {selectedLiterature.citations} ({selectedLiterature.citationSource})
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-900">核心贡献</p>
+                    <p className="text-slate-600">{selectedLiterature.contribution}</p>
+                  </div>
+                  <div>
+                    <p className="font-semibold text-slate-900">推荐精读位置</p>
+                    <p className="text-slate-600">{selectedLiterature.readingRecommendation}</p>
                   </div>
                 </div>
-                {selectedLiterature.url && (
+
+                <div className="flex gap-2 pt-4">
                   <Button
-                    asChild
-                    className="w-full gap-2"
+                    onClick={() => window.open(selectedLiterature.doi, '_blank')}
+                    className="flex-1 gap-2"
                   >
-                    <a href={selectedLiterature.url} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink className="w-4 h-4" />
-                      访问原文
-                    </a>
+                    <ExternalLink className="w-4 h-4" />
+                    访问文献
                   </Button>
-                )}
+                  <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
+                    关闭
+                  </Button>
+                </div>
               </div>
             </>
           )}
